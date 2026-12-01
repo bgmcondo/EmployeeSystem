@@ -6,10 +6,11 @@ namespace OrgFlow.Dto
 {
     public class EmployeeCreateDto
     {
+        [StringLength(50, ErrorMessage = "En fazla 50 karakter olabilir.")]
         [Required(ErrorMessage = "Ad zorunludur.")] //Bu alanlara attribute deniliyor
         public string FirstName { get; set; } = null!;
 
-        
+        [StringLength(50, ErrorMessage = "En fazla 50 karakter olabilir.")]
         [Required(ErrorMessage ="Soyadı zorunludur")]
 
         public string LastName { get; set; } = null!;

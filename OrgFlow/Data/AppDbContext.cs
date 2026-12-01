@@ -17,8 +17,8 @@ namespace OrgFlow.Data
             modelBuilder.Entity<Employee>(entity =>
             {
                 entity.HasKey(e => e.Id);
-                entity.Property(e => e.FirstName).IsRequired();
-                entity.Property(e => e.LastName).IsRequired();
+                entity.Property(e => e.FirstName).HasMaxLength(50).IsRequired();
+                entity.Property(e => e.LastName).HasMaxLength(50).IsRequired();
                 entity.Property(e=>e.RegistrationNumber).HasMaxLength(11).IsRequired();
                 entity.HasIndex(e=>e.RegistrationNumber).IsUnique();
 

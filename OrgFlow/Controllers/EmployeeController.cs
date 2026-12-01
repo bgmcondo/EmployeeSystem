@@ -32,7 +32,7 @@ namespace OrgFlow.Controllers
                 var employee = await _employeeService.GetByIdAsync(id);
                 return Ok(employee); // 200
             }
-            catch (ArgumentOutOfRangeException ex)
+            catch (ArgumentException ex)
             {
                 return BadRequest(ex.Message); // 400 - ID geçersiz
             }
@@ -80,7 +80,7 @@ namespace OrgFlow.Controllers
                 var employee = await _employeeService.UpdateAsync(id, employeeDto);
                 return Ok(employee); // 200
             }
-            catch (ArgumentOutOfRangeException ex)
+            catch (ArgumentException ex)
             {
                 return BadRequest(ex.Message); // 400 - ID geçersiz
             }
@@ -103,7 +103,7 @@ namespace OrgFlow.Controllers
                 await _employeeService.DeleteAsync(id);
                 return NoContent(); // 204
             }
-            catch (ArgumentOutOfRangeException ex)
+            catch (ArgumentException ex)
             {
                 return BadRequest(ex.Message); // 400 - ID geçersiz
             }

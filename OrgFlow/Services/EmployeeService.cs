@@ -1,9 +1,9 @@
-﻿using Microsoft.AspNetCore.Components;
+﻿
 using Microsoft.EntityFrameworkCore;
 using OrgFlow.Data;
 using OrgFlow.Dto;
 using OrgFlow.Entities;
-using static System.Net.WebRequestMethods;
+
 
 
 
@@ -24,15 +24,15 @@ namespace OrgFlow.Services
             if (exists)
                 throw new InvalidOperationException("Bu sicil numarası zaten kayıtlı");
 
-            bool managerExists = false;
+            string ? managerName = null; //Yönetici adı null olabilir, çünkü en üst yöneticinin bir yöneticisi yoktur
             if (employeeCreateDto.ManagerId.HasValue)
             {
                 // değişkeni burada tanımladığımmız için if yapısını parantez içine almamız gerekir
 
-                managerExists = await _context.Employees.AnyAsync(e => e.Id == employeeCreateDto.ManagerId.Value);  //bu linq sorgusuyla ID'nin ManagerID'ye eşit olup olmadığı ölçülür 
+               managerName = await _context.Employees.Where(e => e.Id == employeeCreateDto.ManagerId.Value).Select(e => e.FirstName + " " + e.LastName).FirstOrDefaultAsync();    //bu linq sorgusuyla ID'nin ManagerID'ye eşit olup olmadığı ölçülür 
 
-                if (!managerExists)
-                    throw new KeyNotFoundException(" Belirtilen Yönetici Bulunamadı");
+                if (managerName == null)
+                    throw new KeyNotFoundException("Belirtilen Yönetici Bulunamadı");
 
             }
             var employee = new Employee
@@ -40,19 +40,29 @@ namespace OrgFlow.Services
                 FirstName = employeeCreateDto.FirstName,
                 LastName = employeeCreateDto.LastName,
                 RegistrationNumber = employeeCreateDto.RegistrationNumber,
-                ManagerId = employeeCreateDto.ManagerId
+                ManagerId = employeeCreateDto.ManagerId,
             };
             //Çalışanı EF CORE'A ekle
-            await _context.Employees.AddAsync(employee);
+             _context.Employees.Add(employee);
             //Değişiklikleri veritabanına kaydet.
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                // İki istek aynı anda geldiyse AnyAsync kontrolünü ikisi de geçebilir;
+                // veritabanındaki unique index ikinciyi reddeder → 500 yerine 409 dönsün
+                throw new InvalidOperationException("Bu sicil numarası zaten kayıtlı");
+            }
             return new EmployeeResponseDto
             {
                 Id = employee.Id, //EmployeeResponseDto propertyleri employee bilgilerini aktarılıp ResponseDto ile döner
                 FirstName = employee.FirstName,
                 LastName = employee.LastName,
                 RegistrationNumber = employee.RegistrationNumber,
-                ManagerId = employee.ManagerId
+                ManagerId = employee.ManagerId,
+                ManagerName = managerName
             };
 
         }
@@ -72,7 +82,8 @@ namespace OrgFlow.Services
                 FirstName = e.FirstName,
                 LastName = e.LastName,
                 RegistrationNumber = e.RegistrationNumber,
-                ManagerId = e.ManagerId
+                ManagerId = e.ManagerId,
+                ManagerName=e.Manager!=null?e.Manager.FirstName + " " + e.Manager.LastName : null //ManagerId null değilse ManagerName'i oluşturuyoruz, null ise ManagerName null olur
 
 
             }).ToListAsync();
@@ -83,18 +94,18 @@ namespace OrgFlow.Services
         {
             if (id <= 0) // id 0'dan küçük olamaz
                 throw new ArgumentOutOfRangeException(nameof(id), "ID geçersiz");
-            var employee = await _context.Employees.FirstOrDefaultAsync(e => e.Id == id);
+            var employee = await _context.Employees.AsNoTracking().Where(e=>e.Id == id).Select(e => new EmployeeResponseDto
+            {
+                Id = e.Id,
+                FirstName = e.FirstName,
+                LastName = e.LastName,
+                RegistrationNumber = e.RegistrationNumber,
+                ManagerId = e.ManagerId,
+                ManagerName = e.Manager != null ? e.Manager.FirstName + " " + e.Manager.LastName : null //ManagerId null değilse ManagerName'i oluşturuyoruz, null ise ManagerName null olur
+            }).FirstOrDefaultAsync();
             if (employee == null)
                 throw new KeyNotFoundException("Çalışan bulunamadı");
-            return new EmployeeResponseDto
-            {
-                Id = employee.Id,        //EmployeeResponseDto propertyleri employee bilgilerini aktarılıp ResponseDto ile döner         
-                FirstName = employee.FirstName,
-                LastName = employee.LastName,
-                RegistrationNumber = employee.RegistrationNumber,
-                ManagerId = employee.ManagerId
-
-            };
+            return employee;
         }
 
         public async Task<List<EmployeeHierarchyDto>> GetHierarchyAsync() //Bu kısım henüz kafamda oturmadı yarın incelenilecek
@@ -159,32 +170,58 @@ namespace OrgFlow.Services
 
             if (employee == null) // işçi bulunamazsa hata fırlatıyoruz
                 throw new KeyNotFoundException("İşçi bulunamadı");
+           
+          if(employee.RegistrationNumber!=employeeUpdateDto.RegistrationNumber&&
+                await _context.Employees.AnyAsync(e=>e.RegistrationNumber==employeeUpdateDto.RegistrationNumber&&e.Id!=employeeId))
+                throw new InvalidOperationException("Bu sicil numarası zaten kayıtlı");
 
-            if(await _context.Employees.AnyAsync(e => e.RegistrationNumber == employeeUpdateDto.RegistrationNumber && e.Id != employeeId))  
-                throw new InvalidOperationException("Sicil numarası zaten kullanılıyor");
 
             // ---- YENİ: Yönetici kontrolleri ----
-            if (employeeUpdateDto.ManagerId.HasValue) // yönetici belirtildiyse kontrol et, null ise "yöneticisi yok" demektir
+            if (employeeUpdateDto.ManagerId.HasValue && employeeUpdateDto.ManagerId != employee.ManagerId) // yönetici belirtildiyse kontrol et, null ise "yöneticisi yok" demektir
             {
                 // 1) Çalışan kendi kendisinin yöneticisi olamaz
-                if (employeeUpdateDto.ManagerId.Value == employeeId)
-                    throw new InvalidOperationException("Çalışan kendi yöneticisi olamaz");
+                if (employeeUpdateDto.ManagerId.Value == employee.Id)
+                    throw new ArgumentException("Çalışan kendi yöneticisi olamaz");
 
                 // 2) Belirtilen yönetici veritabanında var mı?
                 bool managerExists = await _context.Employees.AnyAsync(e => e.Id == employeeUpdateDto.ManagerId.Value);
                 if (!managerExists)
                     throw new KeyNotFoundException("Belirtilen yönetici bulunamadı");
-            }
+            
             // ------------------------------------
+            // 3) Döngü kontrolü: yeni yöneticiden yukarı doğru çıkıyoruz.
+            // Yolda bu çalışana denk gelirsek, atama döngü oluşturur.
+            int? currentId = employeeUpdateDto.ManagerId.Value;
+            var visited = new HashSet<int>(); // veritabanında zaten döngü varsa sonsuz döngüye girmemek için
 
+            while (currentId.HasValue && visited.Add(currentId.Value))
+            {
+                if (currentId.Value == employeeId)
+                    throw new ArgumentException ("Bu atama yönetici döngüsü oluşturur");
+
+                int idToFind = currentId.Value;
+                currentId = await _context.Employees
+                    .Where(e => e.Id == idToFind)
+                    .Select(e => e.ManagerId)   // sadece ManagerId kolonunu çekiyoruz
+                    .FirstOrDefaultAsync();
+            }
+        }
             employee.FirstName = employeeUpdateDto.FirstName; // işçinin adını güncelliyoruz
             employee.LastName = employeeUpdateDto.LastName;// işçinin soyadını güncelliyoruz
             employee.RegistrationNumber = employeeUpdateDto.RegistrationNumber; // işçinin sicil numarasını güncelliyoruz
             employee.ManagerId = employeeUpdateDto.ManagerId; // işçinin yöneticisinin Id'sini güncelliyoruz    
                                                               // AsNoTracking() kullanmadığımız için EF Core, employee nesnesini izliyor ve değişiklikleri fark ediyor. Bu yüzden Update metodunu çağırmamıza gerek yok.
                                                               // 
-            await _context.SaveChangesAsync(); // değişiklikleri veritabanına kaydediyoruz
-
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                // İki istek aynı anda geldiyse AnyAsync kontrolünü ikisi de geçebilir;
+                // veritabanındaki unique index ikinciyi reddeder → 500 yerine 409 dönsün
+                throw new InvalidOperationException("Bu sicil numarası zaten kayıtlı");
+            }
 
 
             return new EmployeeResponseDto
@@ -211,7 +248,17 @@ namespace OrgFlow.Services
                 throw new InvalidOperationException("Bu çalışanın astları var, önce onları başka yöneticiye atayın");
 
             _context.Employees.Remove(employee); // işçiyi silmek için Remove metodunu kullanıyoruz
-            await _context.SaveChangesAsync(); // değişiklikleri veritabanına kaydediyoruz
+            try
+            {
+
+                        await _context.SaveChangesAsync(); // değişiklikleri kaydediyoruz
+            }
+
+            catch(DbUpdateException)
+            {
+                throw new InvalidOperationException("Bu çalışanın astları var, önce onları başka yöneticiye atayın");
+
+            }
         }
     }
 
